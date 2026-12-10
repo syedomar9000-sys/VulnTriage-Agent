@@ -1,0 +1,150 @@
+{
+  "project": {
+    "title": "Automated Vulnerability Triage & Patch Suggestions",
+    "description": "A DevSecOps agent for finding, explaining, and helping remediate security issues in Python repositories."
+  },
+  "generated_at": "2026-12-03T08:30:00Z",
+  "summary": {
+    "total_findings": 4,
+    "critical": 1,
+    "high": 1,
+    "medium": 1,
+    "low": 1,
+    "files_scanned": 28
+  },
+  "findings": [
+    {
+      "id": "VULN-001",
+      "severity": "critical",
+      "rule": "PY-EVAL-001",
+      "file": "src/handlers/command.py",
+      "line": 18,
+      "cwe": "CWE-95",
+      "title": "Dynamic evaluation of user-controlled input",
+      "explanation": "The value passed to eval() originates from an external request. Evaluating attacker-controlled expressions can execute arbitrary code in the application process.",
+      "code": [
+        "def run_command(request):",
+        "    command = request.args.get('command')",
+        "    result = eval(command)",
+        "    return result"
+      ],
+      "vulnerable_line": 3,
+      "taint_trace": [
+        {
+          "kind": "source",
+          "label": "HTTP query parameter",
+          "location": "src/handlers/command.py:2"
+        },
+        {
+          "kind": "assignment",
+          "label": "Assigned to command",
+          "location": "src/handlers/command.py:2"
+        },
+        {
+          "kind": "sink",
+          "label": "Passed to eval()",
+          "location": "src/handlers/command.py:3"
+        }
+      ],
+      "patch": {
+        "before": "result = eval(command)",
+        "after": "result = parse_known_command(command)"
+      }
+    },
+    {
+      "id": "VULN-002",
+      "severity": "high",
+      "rule": "PY-SQL-002",
+      "file": "src/storage/users.py",
+      "line": 42,
+      "cwe": "CWE-89",
+      "title": "SQL query built with string interpolation",
+      "explanation": "User-controlled input is interpolated into a SQL statement. Use a parameterized query so the database treats the value as data.",
+      "code": [
+        "def find_user(cursor, username):",
+        "    query = f\"SELECT * FROM users WHERE name = '{username}'\"",
+        "    cursor.execute(query)"
+      ],
+      "vulnerable_line": 3,
+      "taint_trace": [
+        {
+          "kind": "source",
+          "label": "Request parameter username",
+          "location": "src/api/users.py:14"
+        },
+        {
+          "kind": "assignment",
+          "label": "Passed into find_user()",
+          "location": "src/storage/users.py:41"
+        },
+        {
+          "kind": "sink",
+          "label": "Executed as SQL",
+          "location": "src/storage/users.py:42"
+        }
+      ],
+      "patch": null
+    },
+    {
+      "id": "VULN-003",
+      "severity": "medium",
+      "rule": "PY-PATH-004",
+      "file": "src/files/export.py",
+      "line": 27,
+      "cwe": "CWE-22",
+      "title": "File path is not constrained to export directory",
+      "explanation": "The requested filename is joined with a base path without verifying the resolved path remains inside the export directory. An attacker may use path traversal segments.",
+      "code": [
+        "def export_file(base_dir, filename):",
+        "    path = os.path.join(base_dir, filename)",
+        "    return Path(path).read_text()"
+      ],
+      "vulnerable_line": 2,
+      "taint_trace": [
+        {
+          "kind": "source",
+          "label": "Export filename parameter",
+          "location": "src/api/export.py:22"
+        },
+        {
+          "kind": "assignment",
+          "label": "Joined to base directory",
+          "location": "src/files/export.py:26"
+        },
+        {
+          "kind": "sink",
+          "label": "File read outside expected scope",
+          "location": "src/files/export.py:27"
+        }
+      ]
+    },
+    {
+      "id": "VULN-004",
+      "severity": "low",
+      "rule": "PY-LOG-001",
+      "file": "src/logging/audit.py",
+      "line": 63,
+      "cwe": "CWE-117",
+      "title": "Untrusted value written to application logs",
+      "explanation": "A request-derived value is written directly to a log message. Consider normalizing or safely encoding control characters to prevent log injection.",
+      "code": [
+        "def log_login_attempt(username):",
+        "    logger.info(f\"Login attempt for {username}\")"
+      ],
+      "vulnerable_line": 2,
+      "taint_trace": [
+        {
+          "kind": "source",
+          "label": "Login username",
+          "location": "src/api/auth.py:19"
+        },
+        {
+          "kind": "sink",
+          "label": "Interpolated into log message",
+          "location": "src/logging/audit.py:63"
+        }
+      ],
+      "patch": null
+    }
+  ]
+}

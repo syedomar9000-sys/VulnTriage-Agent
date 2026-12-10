@@ -1,0 +1,95 @@
+:root {
+  color-scheme: dark;
+  --vt-canvas: #07111c;
+  --vt-surface: #0c1925;
+  --vt-subtle: #101f2c;
+  --vt-raised: #152633;
+  --vt-text: #edf5f5;
+  --vt-text-secondary: #b2c6ca;
+  --vt-muted: #8fa6ad;
+  --vt-border: #243944;
+  --vt-border-strong: #365560;
+  --vt-input-border: #5b747d;
+  --vt-accent: #56dfd0;
+  --vt-accent-hover: #80ebde;
+  --vt-accent-soft: #173c3d;
+  --vt-on-accent: #05201f;
+  --vt-error: #ffb7bf;
+  --vt-error-surface: #381e29;
+  --vt-error-border: #815460;
+  --vt-critical: #ff9da5;
+  --vt-critical-soft: #3b252d;
+  --vt-critical-line: #704853;
+  --vt-high: #ffb87f;
+  --vt-high-soft: #3a2a21;
+  --vt-high-line: #71513d;
+  --vt-medium: #ead07c;
+  --vt-medium-soft: #39321f;
+  --vt-medium-line: #726233;
+  --vt-low: #9fc2ff;
+  --vt-low-soft: #24334b;
+  --vt-low-line: #475e80;
+  --vt-radius-control: 8px;
+  --vt-radius-panel: 12px;
+  --vt-control-height: 44px;
+  --vt-font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --vt-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: var(--vt-font);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-weight: 400;
+  background: var(--vt-canvas);
+  color: var(--vt-text);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --vt-canvas: #f7fbfa;
+  --vt-surface: #fff;
+  --vt-subtle: #eef5f4;
+  --vt-raised: #e5f0ed;
+  --vt-text: #13252a;
+  --vt-text-secondary: #405c61;
+  --vt-muted: #526e73;
+  --vt-border: #d7e6e3;
+  --vt-border-strong: #adc7c1;
+  --vt-input-border: #6e9390;
+  --vt-accent: #08766e;
+  --vt-accent-hover: #065e58;
+  --vt-accent-soft: #d7efea;
+  --vt-on-accent: #fff;
+  --vt-error: #862638;
+  --vt-error-surface: #fff2f3;
+  --vt-error-border: #ecbdc2;
+  --vt-critical: #a92e3d;
+  --vt-critical-soft: #fff2f3;
+  --vt-critical-line: #edc6ca;
+  --vt-high: #9a4d1d;
+  --vt-high-soft: #fff6ed;
+  --vt-high-line: #f1d8c6;
+  --vt-medium: #795607;
+  --vt-medium-soft: #fffbea;
+  --vt-medium-line: #ecdfb0;
+  --vt-low: #345d9d;
+  --vt-low-soft: #f1f6ff;
+  --vt-low-line: #d3def1;
+}
+
+:where(button, a, input, [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--vt-accent);
+  outline-offset: 3px;
+}
+
+::selection { color: var(--vt-on-accent); background: var(--vt-accent); }
+
+.vt-primary-action {
+  min-height: var(--vt-control-height);
+  border: 1px solid transparent;
+  border-radius: var(--vt-radius-control);
+  background: var(--vt-accent);
+  color: var(--vt-on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.vt-primary-action:not(:disabled):hover { background: var(--vt-accent-hover); }

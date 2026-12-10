@@ -1,0 +1,109 @@
+# VulnTriage Agent
+
+VulnTriage Agent is a local DevSecOps dashboard for Python repositories. It finds risky code with static analysis, ranks findings by severity and observed input flow, and guides a developer through remediation and patch review.
+
+## Run it locally
+
+Use Python 3.12+ and Node.js 26. Start the API from the project directory.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn api:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, start the frontend.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite to develop the dashboard at `/app/`. To run the complete website on one server, build both React apps before starting the API. From the project directory:
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+npm --prefix showcase ci
+npm --prefix showcase run build
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the public introduction. Select **Open dashboard** to sign in or create an account at `/app/`.
+
+Select **Create an account** on your first visit. Your local account and up to 20 scan reports are saved in `.vulntriage/accounts.sqlite3`, so your own history remains available after a refresh or restart. Use `VULNTRIAGE_AUTH_DB` to choose a different database path.
+
+## Run a scan and review a patch
+
+1. Paste the full path of any local checkout into **Repository path**, then select **Run scan**. Leave the field blank to scan the VulnTriage project. This local mode accepts connections on loopback. Set `VULNTRIAGE_SCAN_ROOT` when launching the API to limit scans to one directory and its subfolders, as in the Docker setup.
+2. Select **Run scan**, then open a finding to see its source, data-flow evidence, risk score, and remediation guidance. Try the finding in `test_taint.py` to see a trace through a function return.
+3. On a finding in code that expects Python literals, confirm that input contract and select **Replace with literal parsing**. The original `test_taint.py` fixture demonstrates data flow. The automated workflow tests exercise the literal-parsing patch against a separate test fixture. The YAML strategy handles a simple `yaml.load(data)` call.
+4. Review the diff and the syntax and rescan checks. Select **Approve patch for download** to export the diff. You can use `git apply --check path/to/VT-0001.patch` from the target repository before applying it and running your tests.
+5. Select **Download report** on Overview to save the current findings, risk scores, evidence, and review status as JSON.
+
+## Optional AI review
+
+The scanner and patch workflow run locally without credentials. To enable AI assessment, set `VULNTRIAGE_AI_KEY` and `VULNTRIAGE_AI_MODEL` in the backend environment and restart. By default the model client uses Groq's OpenAI-compatible chat completions endpoint. Use `VULNTRIAGE_AI_URL` to configure a different compatible HTTPS endpoint.
+
+Clicking **Request AI review** sends the rule, CWE, severity, evidence level, aggregate trace counts, and remediation options to the configured provider. Source code, repository paths, and individual trace steps stay local. The model can suggest a supported strategy or manual remediation. Local templates generate the diff, and static checks validate it before approval. Provider responses are treated as review advice.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Repo[Local Python repository] --> Scan[AST rules and taint tracing]
+    Scan --> Triage[Risk triage]
+    Triage --> API[FastAPI]
+    API --> Dashboard[React dashboard]
+    Dashboard --> Review[Optional AI assessment]
+    Dashboard --> Validate[Generate and validate a supported diff]
+    Validate --> Approve[Human approval]
+    Approve --> Export[Export patch and JSON report]
+```
+
+The scanner follows supported input sources through assignments, functions, branches, basic loops, and direct project imports. Rules cover code and command injection, unsafe deserialization, weak hashes, and common dynamically assembled SQL call sites. Static matches are leads for review. The analysis is best-effort for dynamic imports, polymorphic dispatch, complex control flow, and application-specific sanitizers. Patch validation compiles source without executing it and reruns the scanner. Application behavior still needs repository tests.
+
+## API
+
+Open `/docs` for the OpenAPI interface. In the table, `{finding}` identifies a finding from the current report.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/health` | Check API availability |
+| `POST /api/auth/signup` | Create a local account and start a session |
+| `POST /api/auth/login` | Sign in with email and password |
+| `GET /api/auth/me` | Get the current signed-in user |
+| `POST /api/auth/logout` | Revoke the session and sign out |
+| `POST /api/scan` | Scan a repository. For example, send `{"repository":"."}`. |
+| `GET /api/scans` | List the signed-in account's scan history |
+| `GET /api/scan/{id}` | Retrieve scan status and metadata |
+| `GET /api/report/{id}` | Retrieve the current JSON report |
+| `POST /api/scan/{id}/findings/{finding}/triage` | Request optional AI assessment |
+| `POST /api/scan/{id}/findings/{finding}/patch` | Generate and validate a supported patch preview |
+| `POST /api/scan/{id}/findings/{finding}/patch/approve` | Approve the preview identified by its checksum |
+| `GET /api/scan/{id}/findings/{finding}/patch` | Download the approved diff |
+
+Scans run synchronously. Scan and patch endpoints require a session. Accounts isolate reports and patch approvals. The configured scan roots and the operating-system permissions of the API process determine which repository files it can read.
+
+Passwords use scrypt with a unique salt. Browser session tokens are sent in HttpOnly cookies and stored as digests in the database. Sessions expire after seven days, and sign-out revokes the active session. Local login uses email as an account identifier and requires no email delivery. For an HTTPS deployment behind a trusted TLS proxy, set `VULNTRIAGE_SECURE_COOKIE=1`. [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) · [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+
+## Test and package
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+cd frontend
+npm ci
+npm run lint
+npm run build
+```
+
+From the project directory, build and run the container with the project mounted as a read-only scan root.
+
+```sh
+docker build -t vulntriage-agent .
+docker run --rm -p 127.0.0.1:8000:8000 -v "$(pwd):/workspace:ro" -v vulntriage-data:/data vulntriage-agent
+```
+
+GitHub Actions defines the backend tests, frontend lint and build, and container build. The public introduction is maintained in `showcase/`.

@@ -46,7 +46,7 @@ Select **Create an account** on your first visit. Your local account and up to 2
 
 The scanner and patch workflow run locally without credentials. To enable AI assessment, set `VULNTRIAGE_AI_KEY` and `VULNTRIAGE_AI_MODEL` in the backend environment and restart. By default the model client uses Groq's OpenAI-compatible chat completions endpoint. Use `VULNTRIAGE_AI_URL` to configure a different compatible HTTPS endpoint.
 
-Clicking **Request AI review** sends the rule, CWE, severity, evidence level, aggregate trace counts, and remediation options to the configured provider. Source code, repository paths, and individual trace steps stay local. The model can suggest a supported strategy or manual remediation. Local templates generate the diff, and static checks validate it before approval. Provider responses are treated as review advice.
+Clicking **Request AI review** sends finding metadata and remediation options to the configured provider. Use a model that supports local tool calling and JSON output. The reviewer can request one read-only local evidence check, which returns only aggregate trace counts. Source code, repository paths, and individual trace steps stay local. The model can suggest a supported strategy or manual remediation. Local templates generate the diff, and static checks validate it before approval. Provider responses are treated as review advice.
 
 ## Architecture
 
@@ -107,3 +107,9 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$(pwd):/workspace:ro" -v vulntriage-d
 ```
 
 GitHub Actions defines the backend tests, frontend lint and build, and container build. The public introduction is maintained in `showcase/`.
+
+## Multi-language scan coverage
+
+Run Scan keeps the existing Python analyzer and adds a limited JavaScript/TypeScript AST baseline (direct dynamic-evaluation calls, not taint tracking). Build or install the frontend dependencies to enable the bundled JavaScript/TypeScript parser. C# and C++ are detected but have no deterministic adapter yet. The report shows detected and checked counts separately.
+
+For independent AI review during Run Scan, set `VULNTRIAGE_LOCAL_MODEL` to a model already installed in the local Ollama service at `127.0.0.1:11434`. This configuration is opt-in. Disable Ollama cloud features on the local daemon before enabling code review. The app checks for an installed model and rejects cloud model identifiers before sending source. When running the app in Docker, the Ollama service must be reachable on that container’s own loopback; otherwise the AI pass stays unavailable. The local reviewer samples up to two eligible files, with up to 120 lines and 2,500 characters each. A machine-local, Git-ignored `.vulntriage/local-model` file can store the model tag; the environment variable takes precedence. Set that variable to an empty string to disable local AI for the process. It does not run code or apply fixes. Unavailable AI does not block the static scan. Local suggestions are separate from rule findings, and this pass never uses the Groq / hosted endpoint. The existing per-finding AI review remains an optional metadata-only workflow.

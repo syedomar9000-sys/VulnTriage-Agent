@@ -60,10 +60,59 @@ class ModelConfig:
             return cls(url, model, key)
 
 
-def model_review(config: ModelConfig, finding: dict) -> dict:
+REVIEW_EVIDENCE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_evidence_summary",
+        "description": "Read local static-analysis evidence counts for this finding only; no code or filenames.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+}
+
+
+def _review_completion(config: ModelConfig, messages: list[dict], *, allow_tool: bool) -> dict:
     endpoint = urlsplit(config.url)
     if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password:
         raise ValueError("The model endpoint must be an HTTPS URL.")
+    payload = {"model": config.model, "messages": messages}
+    if allow_tool:
+        payload.update(tools=[REVIEW_EVIDENCE_TOOL], tool_choice="auto")
+    else:
+        payload["response_format"] = {"type": "json_object"}
+    connection = HTTPSConnection(endpoint.hostname, endpoint.port or 443, timeout=12)
+    try:
+        target = endpoint.path or "/"
+        if endpoint.query:
+            target += "?" + endpoint.query
+        connection.request("POST", target, json.dumps(payload).encode(), {
+            "Authorization": f"Bearer {config.key}",
+            "Content-Type": "application/json",
+        })
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("The model provider rejected the review request.")
+        message = json.loads(response.read(64 * 1024))["choices"][0]["message"]
+        if not isinstance(message, dict):
+            raise ValueError("The model returned an invalid review message.")
+        return message
+    except (OSError, HTTPClientError, KeyError, IndexError, TypeError) as error:
+        raise ValueError("The model could not return a valid security review.") from error
+    finally:
+        connection.close()
+
+
+def _evidence_summary(finding: dict) -> dict:
+    steps = Counter(step.get("kind") for step in finding.get("taint_trace", []))
+    return {
+        "source_steps": steps["source"],
+        "assignment_steps": steps["assignment"],
+        "return_steps": steps["return"],
+        "sink_steps": steps["sink"],
+        "scope": "static analysis only; no runtime behavior was verified",
+    }
+
+
+def model_review(config: ModelConfig, finding: dict) -> dict:
     facts = {
         "rule": finding["rule"],
         "severity": finding["severity"],
@@ -72,45 +121,53 @@ def model_review(config: ModelConfig, finding: dict) -> dict:
         "score": finding["triage"]["score"],
         "remediation": finding["remediation"],
         "patch_strategies": finding["patch_strategies"],
-        "flow": {
-            "sources": sum(step["kind"] == "source" for step in finding["taint_trace"]),
-            "assignments": sum(step["kind"] == "assignment" for step in finding["taint_trace"]),
-            "returns": sum(step["kind"] == "return" for step in finding["taint_trace"]),
-        },
     }
-    body = json.dumps({
-        "model": config.model,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": (
-                "Review the defensive Python security finding. Use only supplied facts; exact application "
-                "behavior is unknown. Give remediation and safe verification guidance. Return a JSON "
-                "object with assessment, verification, priority (immediate, soon, routine), and "
-                "patch_strategy (one supplied strategy or manual). Recommend manual review when intent "
-                "must be confirmed. Do not supply exploit steps or arbitrary source code."
-            )},
-            {"role": "user", "content": json.dumps(facts)},
-        ],
-    }).encode()
-    connection = HTTPSConnection(endpoint.hostname, endpoint.port or 443, timeout=12)
+    messages = [
+        {"role": "system", "content": (
+            "Review one defensive Python scanner finding. If useful, call the evidence tool once. "
+            "Use only supplied metadata. No tool output or rule match proves exploitability or safety. "
+            "If evidence is missing or the tool fails, say what remains uncertain in the assessment. "
+            "Give remediation and safe verification advice only, without exploit steps, payloads, "
+            "or source code. Return a JSON object with assessment, verification, priority "
+            "(immediate, soon, routine), and patch_strategy (one supplied strategy or manual)."
+        )},
+        {"role": "user", "content": json.dumps(facts)},
+    ]
+    first = _review_completion(config, messages, allow_tool=True)
+    tool_calls = first.get("tool_calls")
+    message = first
+    if tool_calls:
+        if not isinstance(tool_calls, list) or len(tool_calls) != 1:
+            raise ValueError("The reviewer may request only one evidence check.")
+        call = tool_calls[0]
+        try:
+            call_id = call["id"]
+            function = call["function"]
+            if (not isinstance(call_id, str) or not call_id or len(call_id) > 128
+                    or call["type"] != "function"
+                    or function["name"] != "get_evidence_summary"
+                    or json.loads(function["arguments"]) != {}):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("The reviewer requested an unsupported evidence check.") from error
+        try:
+            evidence = _evidence_summary(finding)
+        except (TypeError, AttributeError):
+            evidence = {"status": "unavailable"}
+        messages += [
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": call_id, "type": "function",
+                "function": {"name": "get_evidence_summary", "arguments": "{}"},
+            }]},
+            {"role": "tool", "tool_call_id": call_id, "content": json.dumps(evidence)},
+        ]
+        message = _review_completion(config, messages, allow_tool=False)
+        if message.get("tool_calls"):
+            raise ValueError("The reviewer cannot request further evidence checks.")
     try:
-        target = endpoint.path or "/"
-        if endpoint.query:
-            target += "?" + endpoint.query
-        connection.request("POST", target, body, {
-            "Authorization": f"Bearer {config.key}",
-            "Content-Type": "application/json",
-        })
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("The model provider rejected the review request.")
-        payload = json.loads(response.read(64 * 1024))
-        result = ModelReview.model_validate_json(payload["choices"][0]["message"]["content"])
-    except (OSError, HTTPClientError, KeyError, IndexError, TypeError, ValidationError) as error:
+        result = ModelReview.model_validate_json(message["content"])
+    except (KeyError, TypeError, ValidationError) as error:
         raise ValueError("The model could not return a valid security review.") from error
-    finally:
-        connection.close()
-
     if result.patch_strategy not in facts["patch_strategies"]:
         result.patch_strategy = "manual"
     return result.model_dump()

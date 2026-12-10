@@ -37,7 +37,7 @@ export function OverviewPage({
         <div>
           <div className="eyebrow"><span className="eyebrow-line" /> Security workspace</div>
           <h1>{report?.project.title ?? 'Scan a repository'}</h1>
-          <p className="page-subtitle">{report?.project.description ?? 'Select a local repository to analyze its Python files.'}</p>
+          <p className="page-subtitle">{report?.project.description ?? 'Select a local repository to scan its source files.'}</p>
         </div>
         {report && (
           <div className="report-meta">
@@ -78,10 +78,32 @@ export function OverviewPage({
           {scanSettings?.scan_root_name ? <>Leave blank to scan <strong>{scanSettings.scan_root_name}</strong>.</> : 'Leave blank to scan the default folder.'}
         </p>
         {scanError && <p id="scan-error" className="scan-error" role="alert">{scanError}</p>}
-        {scanning && <p role="status">Scanning Python files…</p>}
+        {scanning && <p role="status">Scanning source files…</p>}
       </form>
 
       {report && <ReportResults report={report} onSelectFinding={onSelectFinding} />}
+      {report?.coverage && <section className="panel" aria-label="Scan coverage">
+        <h2>Scan coverage</h2>
+        {Object.entries(report.coverage.detected).map(([language, count]) =>
+          <p key={language}>{language}: {count} discovered</p>)}
+        {report.coverage.javascript.eligible > 0 && <p>
+          JavaScript/TypeScript baseline: {report.coverage.javascript.scanned} of {report.coverage.javascript.eligible} checked
+          {report.coverage.javascript.unavailable ? ' (parser unavailable)' : ''}
+        </p>}
+        <p>C# and C++ have no rule scanner in this build.</p>
+      </section>}
+      {report?.ai_scan && <section className="panel" aria-label="AI suggestions">
+        <h2>AI suggestions</h2>
+        {report.ai_scan.status === 'sampled' ?
+          <p>Local AI sampled {report.ai_scan.reviewed} file(s). Suggestions are not confirmed findings.</p> :
+          <p>AI review not run: {report.ai_scan.status.replaceAll('_', ' ')}. Static findings are still available.</p>}
+        {report.ai_scan.suggestions.map((suggestion, index) =>
+          <article key={index}>
+            <h3>{suggestion.title}</h3><p>{suggestion.file}:{suggestion.line}</p>
+            <p>{suggestion.rationale}</p><p>{suggestion.fix}</p>
+          </article>)}
+      </section>}
+
 
       <section className="panel scan-history" aria-busy={loadingReport}>
         <div className="panel-heading">

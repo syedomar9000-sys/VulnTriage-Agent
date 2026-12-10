@@ -57,6 +57,16 @@ export interface Finding {
 }
 
 export interface SecurityReport {
+  coverage?: {
+    detected: Record<string, number>
+    javascript: { eligible: number; scanned: number; unavailable?: boolean }
+  }
+  ai_scan?: {
+    status: 'not_configured' | 'no_eligible_files' | 'unavailable' | 'sampled'
+    reviewed: number
+    suggestions: { file: string; line: number; title: string; rationale: string; fix: string }[]
+  }
+
   project: {
     title: string
     description: string

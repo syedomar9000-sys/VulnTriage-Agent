@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from multi_scan import candidates, coverage, local_model_config, scan_ai, scan_javascript
 from accounts import SESSION_COOKIE, AccountStore, register_auth
 from review import ModelConfig, Patch, PatchStrategy, available_patches, model_review, propose_patch, source_digest, triage
 from vulnerability_scanner import iter_python_sources, scan_sources
@@ -146,7 +148,22 @@ def create_app(
             raise HTTPException(404, "Folder not found. Paste its full path or leave the field blank to scan the configured root.")
 
         sources = {path.relative_to(repository): source for path, source in iter_python_sources(repository)}
-        report = build_report(repository, sources)
+        paths = list(candidates(repository))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            ai_task = executor.submit(scan_ai, repository, paths, local_model_config())
+            report = build_report(repository, sources)
+            js_findings, js_status = scan_javascript(repository, paths)
+            for item in js_findings:
+                item["id"] = f"VT-{len(report['findings']) + 1:04d}"
+                item["triage"] = triage(item)
+                report["findings"].append(item)
+                report["summary"][item["severity"]] += 1
+            report["summary"]["total_findings"] = len(report["findings"])
+            report["summary"]["files_scanned"] += js_status["scanned"]
+            report["findings"].sort(key=lambda finding: -finding["triage"]["score"])
+            report["project"]["description"] = "Static checks and optional local AI review."
+            report["coverage"] = {"detected": coverage(paths), "javascript": js_status}
+            report["ai_scan"] = ai_task.result()
         digests = {item["file"]: source_digest(sources[Path(item["file"])]) for item in report["findings"] if item["patch_strategies"]}
         scan_id = uuid4()
         with reports_lock:

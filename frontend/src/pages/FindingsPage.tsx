@@ -1,14 +1,12 @@
-import { ArrowDownUp, ChevronDown, Search, ShieldCheck, X } from 'lucide-react'
+import { Search, ShieldCheck, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { SeverityBadge } from '../components/SeverityBadge'
+import { FindingsTable, type SortKey } from '../components/FindingsTable'
 import type { Finding, Severity } from '../types/report'
 
 interface FindingsPageProps {
   findings: Finding[]
   onSelectFinding: (finding: Finding) => void
 }
-
-type SortKey = 'severity' | 'rule' | 'file' | 'cwe'
 
 const severityOrder: Record<Severity, number> = {
   critical: 0,
@@ -116,63 +114,7 @@ export function FindingsPage({ findings, onSelectFinding }: FindingsPageProps) {
             )}
           </div>
         ) : (
-          <div className="table-scroll">
-            <table className="findings-table">
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button" className="sort-button" onClick={() => chooseSort('severity')}>
-                      Severity <ArrowDownUp size={12} />
-                    </button>
-                  </th>
-                  <th><span>Finding</span></th>
-                  <th>
-                    <button type="button" className="sort-button" onClick={() => chooseSort('rule')}>
-                      Rule <ArrowDownUp size={12} />
-                    </button>
-                  </th>
-                  <th>
-                    <button type="button" className="sort-button" onClick={() => chooseSort('file')}>
-                      Location <ArrowDownUp size={12} />
-                    </button>
-                  </th>
-                  <th>
-                    <button type="button" className="sort-button" onClick={() => chooseSort('cwe')}>
-                      CWE <ArrowDownUp size={12} />
-                    </button>
-                  </th>
-                  <th aria-label="Open finding details"><ChevronDown className="table-chevron" size={14} /></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleFindings.map((finding) => (
-                  <tr
-                    className="finding-row"
-                    key={finding.id}
-                    tabIndex={0}
-                    onClick={() => onSelectFinding(finding)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        onSelectFinding(finding)
-                      }
-                    }}
-                    aria-label={`Open ${finding.title}`}
-                  >
-                    <td><SeverityBadge severity={finding.severity} /></td>
-                    <td>
-                      <div className="finding-cell-title">{finding.title}</div>
-                      <div className="finding-id mono">{finding.id}{finding.triage && ` · Risk ${finding.triage.score}/100`}</div>
-                    </td>
-                    <td><span className="rule-code mono">{finding.rule}</span></td>
-                    <td><span className="file-location mono">{finding.file}:{finding.line}</span></td>
-                    <td><span className="cwe-code mono">{finding.cwe}</span></td>
-                    <td><ChevronDown className="row-chevron" size={15} aria-hidden="true" /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <FindingsTable visibleFindings={visibleFindings} chooseSort={chooseSort} onSelectFinding={onSelectFinding} />
         )}
         {visibleFindings.length > 0 && (
           <div className="table-footer">

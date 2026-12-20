@@ -3,6 +3,7 @@
 !requirements.txt
 !api.py
 !multi_scan.py
+!native_static_scan.py
 !js_static_scan.cjs
 !accounts.py
 !review.py

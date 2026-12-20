@@ -64,6 +64,24 @@ flowchart LR
 
 The scanner follows supported input sources through assignments, functions, branches, basic loops, and direct project imports. Rules cover code and command injection, unsafe deserialization, weak hashes, and common dynamically assembled SQL call sites. Static matches are leads for review. The analysis is best-effort for dynamic imports, polymorphic dispatch, complex control flow, and application-specific sanitizers. Patch validation compiles source without executing it and reruns the scanner. Application behavior still needs repository tests.
 
+## Where to find things
+
+| Area | Start here |
+| --- | --- |
+| Dashboard sign-in and session | `frontend/src/App.tsx` |
+| Dashboard navigation, scans and saved reports | `frontend/src/workspace/Workspace.tsx` |
+| Overview UI | `frontend/src/pages/OverviewPage.tsx` composes the blocks in `frontend/src/components/overview/` |
+| Findings queue | `frontend/src/pages/FindingsPage.tsx` filters and sorts; `frontend/src/components/FindingsTable.tsx` renders the rows |
+| API, accounts and repository paths | `api.py`, `accounts.py`, `repository_tools.py` |
+| Scanning and review | `vulnerability_scanner.py`, `security_rules.py`, `multi_scan.py`, `js_static_scan.cjs`, `review.py` |
+| Public introduction | `showcase/src/` (separate React app from the dashboard) |
+| Automated checks | `tests/`; `test_taint.py` and `test_vulnerabilities.py` are scan examples |
+
+`vulnerability_scanner_backup.py` is an older snapshot, not a second active scanner. It is
+still present because changing checked-in Python files can change results when scanning this
+repository itself. Each React app intentionally has its own entry point, build configuration,
+and copies of public assets used in its standalone build.
+
 ## API
 
 Open `/docs` for the OpenAPI interface. In the table, `{finding}` identifies a finding from the current report.
@@ -110,6 +128,6 @@ GitHub Actions defines the backend tests, frontend lint and build, and container
 
 ## Multi-language scan coverage
 
-Run Scan keeps the existing Python analyzer and adds a limited JavaScript/TypeScript AST baseline (direct dynamic-evaluation calls, not taint tracking). Build or install the frontend dependencies to enable the bundled JavaScript/TypeScript parser. C# and C++ are detected but have no deterministic adapter yet. The report shows detected and checked counts separately.
+Run Scan keeps the existing Python analyzer and adds a limited JavaScript/TypeScript AST baseline (direct dynamic-evaluation calls, not taint tracking). Build or install the frontend dependencies to enable the bundled JavaScript/TypeScript parser. C# and C++ also have narrow text-based baselines: the C# check flags a sensitive-data logging opt-in, and the C++ check flags an explicitly qualified size-unaware copy. These are review leads, not type resolution or data-flow analysis. The C# and C++ checks do not build or run the target, skip unsupported literal styles and files over 24 KB, and examine up to 80 candidates per language. The report shows detected and checked counts separately.
 
 For independent AI review during Run Scan, set `VULNTRIAGE_LOCAL_MODEL` to a model already installed in the local Ollama service at `127.0.0.1:11434`. This configuration is opt-in. Disable Ollama cloud features on the local daemon before enabling code review. The app checks for an installed model and rejects cloud model identifiers before sending source. When running the app in Docker, the Ollama service must be reachable on that container’s own loopback; otherwise the AI pass stays unavailable. The local reviewer samples up to two eligible files, with up to 120 lines and 2,500 characters each. A machine-local, Git-ignored `.vulntriage/local-model` file can store the model tag; the environment variable takes precedence. Set that variable to an empty string to disable local AI for the process. It does not run code or apply fixes. Unavailable AI does not block the static scan. Local suggestions are separate from rule findings, and this pass never uses the Groq / hosted endpoint. The existing per-finding AI review remains an optional metadata-only workflow.

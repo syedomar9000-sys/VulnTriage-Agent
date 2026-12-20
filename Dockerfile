@@ -18,7 +18,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
-COPY api.py accounts.py review.py security_rules.py vulnerability_scanner.py multi_scan.py js_static_scan.cjs ./
+COPY api.py accounts.py review.py security_rules.py vulnerability_scanner.py multi_scan.py native_static_scan.py js_static_scan.cjs ./
 COPY --from=dashboard /usr/local/bin/node /usr/local/bin/node
 COPY --from=dashboard /build/frontend/package.json ./frontend/package.json
 COPY --from=dashboard /build/frontend/node_modules ./frontend/node_modules

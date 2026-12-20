@@ -60,6 +60,7 @@ export interface SecurityReport {
   coverage?: {
     detected: Record<string, number>
     javascript: { eligible: number; scanned: number; unavailable?: boolean }
+    native?: Record<string, { eligible: number; scanned: number }>
   }
   ai_scan?: {
     status: 'not_configured' | 'no_eligible_files' | 'unavailable' | 'sampled'

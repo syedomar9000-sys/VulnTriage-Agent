@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from multi_scan import candidates, coverage, local_model_config, scan_ai, scan_javascript
+from multi_scan import candidates, coverage, local_model_config, scan_ai, scan_javascript, scan_native
 from accounts import SESSION_COOKIE, AccountStore, register_auth
 from review import ModelConfig, Patch, PatchStrategy, available_patches, model_review, propose_patch, source_digest, triage
 from vulnerability_scanner import iter_python_sources, scan_sources
@@ -153,16 +153,19 @@ def create_app(
             ai_task = executor.submit(scan_ai, repository, paths, local_model_config())
             report = build_report(repository, sources)
             js_findings, js_status = scan_javascript(repository, paths)
-            for item in js_findings:
+            native_matches, native_status = scan_native(repository, paths)
+            for item in (*js_findings, *native_matches):
                 item["id"] = f"VT-{len(report['findings']) + 1:04d}"
                 item["triage"] = triage(item)
                 report["findings"].append(item)
                 report["summary"][item["severity"]] += 1
             report["summary"]["total_findings"] = len(report["findings"])
-            report["summary"]["files_scanned"] += js_status["scanned"]
+            report["summary"]["files_scanned"] += js_status["scanned"] + sum(
+                status["scanned"] for status in native_status.values()
+            )
             report["findings"].sort(key=lambda finding: -finding["triage"]["score"])
             report["project"]["description"] = "Static checks and optional local AI review."
-            report["coverage"] = {"detected": coverage(paths), "javascript": js_status}
+            report["coverage"] = {"detected": coverage(paths), "javascript": js_status, "native": native_status}
             report["ai_scan"] = ai_task.result()
         digests = {item["file"]: source_digest(sources[Path(item["file"])]) for item in report["findings"] if item["patch_strategies"]}
         scan_id = uuid4()

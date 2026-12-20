@@ -7,10 +7,13 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from native_static_scan import native_findings
+
 LANGUAGES = dict.fromkeys((".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), "JavaScript/TypeScript")
 LANGUAGES.update({".py": "Python", ".cs": "C#", **dict.fromkeys((".cpp", ".cc", ".cxx", ".hpp", ".hxx"), "C++")})
 SKIP = {"node_modules", "vendor", "dist", "build", "bin", "obj", "venv", "__pycache__"}
 MAX_JS = 80
+MAX_NATIVE = 80  # per language
 MAX_AI = 2
 MAX_BYTES = 24000
 
@@ -60,6 +63,28 @@ def scan_javascript(root, paths):
         return result["findings"], {**status, "scanned": result["scanned"]}
     except (subprocess.SubprocessError, OSError, ValueError, KeyError):
         return [], {**status, "unavailable": True}
+
+
+def scan_native(root, paths):
+    statuses = {lang: {"eligible": 0, "scanned": 0} for lang in ("C#", "C++")}
+    findings = []
+    for path in paths:
+        language = LANGUAGES[path.suffix.lower()]
+        if language not in statuses:
+            continue
+        status = statuses[language]
+        status["eligible"] += 1
+        if status["eligible"] > MAX_NATIVE:
+            continue
+        source = read_source(root, path)
+        if source is None:
+            continue
+        matches = native_findings(language, path.relative_to(root).as_posix(), source)
+        if matches is None:
+            continue
+        status["scanned"] += 1
+        findings.extend(matches)
+    return findings, statuses
 
 
 def _local_review(model, files):

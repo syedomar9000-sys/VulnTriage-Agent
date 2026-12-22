@@ -57,6 +57,15 @@ export interface Finding {
 }
 
 export interface SecurityReport {
+  privacy_protected?: boolean
+  review_coverage?: {
+    files_eligible: number
+    files_reviewed: string[]
+    files_skipped: string[]
+    chunks_reviewed: number
+    chunks_at_finding_limit?: number
+    short_retries?: number
+  }
   coverage?: {
     detected: Record<string, number>
     javascript: { eligible: number; scanned: number; unavailable?: boolean }
@@ -75,6 +84,7 @@ export interface SecurityReport {
   generated_at: string
   summary: {
     total_findings: number
+    manual_review_count?: number
     critical: number
     high: number
     medium: number
@@ -82,4 +92,9 @@ export interface SecurityReport {
     files_scanned: number
   }
   findings: Finding[]
+  policy_review?: { file: string; function: string; status: "checked" | "unavailable" | "not_established"; rows: { field: string; line: number; decision: "allowed" | "not_allowed" | "unknown" }[] }
+  manual_review?: (Finding & {
+    evidence_status: "unsupported" | "uncertain" | "not_checked"
+    review_reason?: "rate_limited" | "verifier_unavailable" | "missing_verdict" | "source_unavailable" | "verification_limit"
+  })[]
 }

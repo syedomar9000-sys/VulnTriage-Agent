@@ -34,7 +34,13 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the public introduction.
 
 Select **Create an account** on your first visit. Your local account and up to 20 scan reports are saved in `.vulntriage/accounts.sqlite3`, so your own history remains available after a refresh or restart. Use `VULNTRIAGE_AUTH_DB` to choose a different database path.
 
-## Run a scan and review a patch
+## Current dashboard: local LLM-only scan
+
+Run Scan reviews eligible source files in bounded chunks and does not execute repository code. Choose **Security** for defensive security findings or **Code quality** for correctness and reliability. The default dashboard uses a local Ollama model configured by `VULNTRIAGE_LOCAL_MODEL`. Scope the server to a project you are authorized to review with `VULNTRIAGE_SCAN_ROOT`, keep it bound to loopback, and disable Ollama cloud features before enabling review.
+
+The optional hosted Groq demo is restricted to the configured fictional scan root and sends selected excerpts to Groq. In that mode, a rate-limited all-chunks scan can reuse completed chunks for the same account, repository, and review focus while the server stays up. Checkpoints expire 30 minutes after the cooldown and do not survive a server restart; changed chunks are reviewed again. Reports and downloads suppress raw excerpts and copied private details by default. Model suggestions are not a guarantee of security; inconclusive and unchecked findings are kept separate from supported findings. No automatic patch or rule-scan fallback runs in LLM-only mode.
+
+## Historical report and patch workflow
 
 1. Paste the full path of any local checkout into **Repository path**, then select **Run scan**. Leave the field blank to scan the VulnTriage project. This local mode accepts connections on loopback. Set `VULNTRIAGE_SCAN_ROOT` when launching the API to limit scans to one directory and its subfolders, as in the Docker setup.
 2. Select **Run scan**, then open a finding to see its source, data-flow evidence, risk score, and remediation guidance. Try the finding in `test_taint.py` to see a trace through a function return.
@@ -81,6 +87,26 @@ The scanner follows supported input sources through assignments, functions, bran
 still present because changing checked-in Python files can change results when scanning this
 repository itself. Each React app intentionally has its own entry point, build configuration,
 and copies of public assets used in its standalone build.
+
+## Context review prototype
+
+The command-line prototype helps a developer locate evidence of ownership checks in code they are authorized to review. It does not modify source, execute repository code, or change the static scanner's severity. It is not connected to the dashboard.
+
+```text
+Selected Python entry file → Local model chooses a related allowed file
+                              ↑             ↓
+                              └── Bounded read-only source window
+                                            ↓
+                         Validate cited file/line against lines read
+                                            ↓
+                          Candidate evidence, or not verified
+```
+
+Run against a small, explicitly selected set of Python files with a locally installed Ollama model. Disable Ollama cloud features before running. Repository content is untrusted data, not instructions. The model receives only allowed excerpts; the output checks citation provenance, not whether the authorization policy is correct.
+
+```sh
+python context_review.py --repo . --entry api.py --start 84 --allow accounts.py --model qwen2.5-coder:3b
+```
 
 ## API
 

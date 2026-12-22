@@ -18,12 +18,13 @@ MAX_AI = 2
 MAX_BYTES = 24000
 
 
-def candidates(root):
+def candidates(root, *, extensions=None):
+    allowed = LANGUAGES if extensions is None else extensions
     for directory, subdirs, names in os.walk(root, followlinks=False):
         subdirs[:] = sorted(d for d in subdirs if not d.startswith(".") and d not in SKIP)
         for name in sorted(names):
             path = Path(directory) / name
-            if (not name.startswith(".") and path.suffix.lower() in LANGUAGES
+            if (not name.startswith(".") and path.suffix.lower() in allowed
                     and not any(word in name.lower() for word in ("credential", "secret", "private_key"))
                     and not path.is_symlink()):
                 yield path

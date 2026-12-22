@@ -272,6 +272,49 @@ h1, h2, h3, p { margin: 0; }
 .panel { min-width: 0; padding: 17px 18px; }
 .scan-form { display: grid; gap: 8px; }
 .scan-form label { color: var(--ink); font-size: 13px; font-weight: 650; }
+.scan-focus-field { display: grid; gap: 8px; margin-bottom: 4px; }
+.scan-focus-control { position: relative; }
+.scan-focus-control select {
+  appearance: none;
+  width: 100%;
+  min-height: var(--vt-control-height);
+  border: 1px solid var(--vt-input-border);
+  border-radius: var(--vt-radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 8px 38px 8px 11px;
+  font: inherit;
+  cursor: pointer;
+}
+.scan-focus-control select:not(:disabled):hover { border-color: var(--accent); }
+.scan-focus-control select:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.scan-focus-control select:disabled { opacity: .65; cursor: default; }
+.scan-focus-control option { background: var(--surface); color: var(--ink); }
+.scan-focus-chevron {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .scan-focus-control select,
+  .scan-focus-control select::picker(select) { appearance: base-select; }
+  .scan-focus-control select::picker-icon { display: none; }
+  .scan-focus-control select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--vt-radius-control);
+    background: var(--surface);
+    box-shadow: 0 8px 20px rgb(0 0 0 / .18);
+  }
+  .scan-focus-control option { padding: 9px 10px; border-radius: 5px; }
+  .scan-focus-control option:checked { color: var(--accent); background: var(--accent-soft); }
+  .scan-focus-control option:hover,
+  .scan-focus-control option:focus-visible { background: var(--surface-hover); }
+}
 .scan-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .scan-controls input { flex: 1; min-width: min(100%, 170px); min-height: var(--vt-control-height); border: 1px solid var(--vt-input-border); border-radius: var(--vt-radius-control); background: var(--surface); padding: 8px 11px; }
 .scan-controls input::placeholder { color: var(--muted); opacity: 1; }

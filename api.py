@@ -4,8 +4,14 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import os
+from hashlib import sha256
+import json
+from math import ceil
+from time import monotonic
+import logging
 from pathlib import Path
 from threading import RLock
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -13,6 +19,10 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from llm_scan import GroqDemoModel, GroqScanError, REPOSITORY_MAX_FINDINGS, SOURCE_EXTENSIONS, build_llm_report
+from repository_review import NoReadableSourceError, build_repository_report, verify_report_evidence
+from report_policy import ReportPolicy, audit_report_policy
+from report_privacy import protect_llm_report, redact_report_label
 from multi_scan import candidates, coverage, local_model_config, scan_ai, scan_javascript, scan_native
 from accounts import SESSION_COOKIE, AccountStore, register_auth
 from review import ModelConfig, Patch, PatchStrategy, available_patches, model_review, propose_patch, source_digest, triage
@@ -21,6 +31,9 @@ from vulnerability_scanner import iter_python_sources, scan_sources
 
 class ScanRequest(BaseModel):
     repository: str = Field(default=".", min_length=1, max_length=4096)
+    focus: Literal["security", "quality"] = "security"
+    all_chunks: bool = False
+    report_policy: ReportPolicy | None = None
 
 
 class PatchRequest(BaseModel):
@@ -54,14 +67,46 @@ class ScanRecord:
         return source
 
 
+# Keep only model responses in bounded, process-local memory, never on disk.
+_CHECKPOINT_SECONDS = 30 * 60
+_MAX_CHECKPOINTS = 12
+_MAX_CHECKPOINT_BYTES = 1024 * 1024
+
+
+@dataclass
+class ScanCheckpoint:
+    expires_at: float
+    wait_until: float = 0
+    busy: bool = False
+    byte_count: int = 0
+    answers: dict[str, str] = field(default_factory=dict)
+
+    def review(self, model):
+        def decide(messages):
+            digest = sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
+            saved = self.answers.get(digest)
+            if saved is not None:
+                return json.loads(saved)
+            answer = model(messages)
+            encoded = json.dumps(answer, ensure_ascii=True)
+            if self.byte_count + len(encoded) <= _MAX_CHECKPOINT_BYTES:
+                self.answers[digest] = encoded
+                self.byte_count += len(encoded)
+            return answer
+        return decide
+
+
 def create_app(
     scan_root: Path, *, local_paths: bool = False, model: ModelConfig | None = None,
-    accounts: AccountStore | None = None, secure_cookie: bool = False,
+    accounts: AccountStore | None = None, secure_cookie: bool = False, llm_only: bool = False,
+    llm_groq_demo: bool = False,
 ) -> FastAPI:
     scan_root = scan_root.resolve()
     app = FastAPI(title="VulnTriage Agent")
     reports: OrderedDict[UUID, ScanRecord] = OrderedDict()
     reports_lock = RLock()
+    checkpoints = OrderedDict()
+    checkpoints_lock = RLock()
 
     if local_paths:
         @app.middleware("http")
@@ -121,15 +166,18 @@ def create_app(
         return record, finding
 
     def scan_response(scan_id: UUID, report: dict) -> dict:
-        return {"id": scan_id, "status": "complete", "report": report, "ai_enabled": model is not None}
+        return {"id": scan_id, "status": "complete", "report": protect_llm_report(report) if llm_only else report,
+                "ai_enabled": model is not None and not llm_only}
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "scan_root_name": scan_root.name or scan_root.anchor, "local_paths": local_paths}
+        return {"status": "ok", "scan_root_name": scan_root.name or scan_root.anchor, "local_paths": local_paths, "review_focus": llm_only}
 
     @app.post("/api/scan", status_code=201)
     def scan(payload: ScanRequest, request: Request):
         owner_id = account_id(request)
+        if payload.focus == "quality" and not llm_only:
+            raise HTTPException(400, "Code quality review requires LLM mode.")
         requested_path = payload.repository.strip()
         if requested_path.startswith(("http://", "https://", "git@", "ssh://")):
             raise HTTPException(400, "Enter the folder path of a local checkout.")
@@ -146,6 +194,96 @@ def create_app(
             raise HTTPException(400, "Choose a repository inside the configured scan root.")
         if not repository.is_dir():
             raise HTTPException(404, "Folder not found. Paste its full path or leave the field blank to scan the configured root.")
+
+        if llm_only:
+            if payload.report_policy is not None and payload.focus != "security":
+                raise HTTPException(400, "Report permissions are only available in Security mode.")
+            source_files = list(candidates(repository, extensions=SOURCE_EXTENSIONS))
+            model_name = local_model_config()
+            if llm_groq_demo:
+                if local_paths or repository != scan_root:
+                    raise HTTPException(403, "Groq demo can review only the configured fictional fixture.")
+                if model is None:
+                    raise HTTPException(503, "Groq demo is not configured. No rule scan was run.")
+            elif not model_name:
+                raise HTTPException(503, "Local LLM is not configured. No rule scan was run.")
+            checkpoint = None
+            key = None
+            keep_checkpoint = False
+            if llm_groq_demo and payload.all_chunks:
+                key = (owner_id, repository, payload.focus, model.model)
+                with checkpoints_lock:
+                    now = monotonic()
+                    for old_key, entry in list(checkpoints.items()):
+                        if not entry.busy and entry.expires_at <= now:
+                            del checkpoints[old_key]
+                    checkpoint = checkpoints.get(key)
+                    if checkpoint and checkpoint.busy:
+                        raise HTTPException(409, "This scan is already running.")
+                    if checkpoint and checkpoint.wait_until > now:
+                        raise HTTPException(429, "Groq is still cooling down.", headers={
+                            "Retry-After": str(ceil(checkpoint.wait_until - now)),
+                            "X-Scan-Saved-Chunks": str(len(checkpoint.answers)),
+                        })
+                    if checkpoint is None:
+                        if len(checkpoints) >= _MAX_CHECKPOINTS:
+                            removable = next((k for k, entry in checkpoints.items() if not entry.busy), None)
+                            if removable is None:
+                                raise HTTPException(503, "Too many scans are running. Try again later.")
+                            del checkpoints[removable]
+                        checkpoint = ScanCheckpoint(now + _CHECKPOINT_SECONDS)
+                        checkpoints[key] = checkpoint
+                    checkpoint.busy = True
+                    checkpoints.move_to_end(key)
+            try:
+                review_files = build_repository_report if payload.all_chunks else build_llm_report
+                if llm_groq_demo:
+                    def groq_reviewer(_):
+                        client = GroqDemoModel(
+                            model, max_findings=REPOSITORY_MAX_FINDINGS if payload.all_chunks else 2,
+                            truncate_full_chunk=payload.all_chunks)
+                        return checkpoint.review(client) if checkpoint is not None else client
+
+                    report = review_files(repository, source_files, model.model,
+                                              model_factory=groq_reviewer,
+                                              provider="Groq demo", focus=payload.focus,
+                                              **({"retry_short_cooldown": True} if payload.all_chunks else {}))
+                    if payload.all_chunks and payload.focus == "security":
+                        report = verify_report_evidence(repository, report, GroqDemoModel(model)._complete)
+                elif payload.focus == "quality":
+                    report = review_files(repository, source_files, model_name, focus="quality")
+                else:
+                    report = review_files(repository, source_files, model_name)
+            except NoReadableSourceError as error:
+                raise HTTPException(400, str(error)) from error
+            except GroqScanError as error:
+                logging.getLogger(__name__).warning("Groq review failed: provider HTTP %s", error.status)
+                headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else {}
+                if checkpoint is not None and error.status == 429 and checkpoint.answers:
+                    keep_checkpoint = True
+                    wait = error.retry_after if error.retry_after is not None else 5
+                    headers["Retry-After"] = str(wait)
+                    headers["X-Scan-Saved-Chunks"] = str(len(checkpoint.answers))
+                    checkpoint.wait_until = monotonic() + wait
+                raise HTTPException(429 if error.status == 429 else 503, str(error), headers=headers) from error
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                logging.getLogger(__name__).warning("Review stopped: %s", type(error).__name__)
+                raise HTTPException(503, "LLM review did not complete or return valid evidence. No rule scan was run.") from error
+            finally:
+                if checkpoint is not None:
+                    with checkpoints_lock:
+                        if keep_checkpoint:
+                            checkpoint.expires_at = max(monotonic(), checkpoint.wait_until) + _CHECKPOINT_SECONDS
+                            checkpoint.busy = False
+                        else:
+                            checkpoints.pop(key, None)
+            if payload.report_policy is not None:
+                report["policy_review"] = audit_report_policy(repository, source_files, payload.report_policy)
+            report = protect_llm_report(report)
+            scan_id = uuid4()
+            with reports_lock:
+                save_record(scan_id, ScanRecord(owner_id, repository, report, {}))
+            return scan_response(scan_id, report)
 
         sources = {path.relative_to(repository): source for path, source in iter_python_sources(repository)}
         paths = list(candidates(repository))
@@ -177,7 +315,10 @@ def create_app(
     def get_history(request: Request):
         owner_id = account_id(request)
         if accounts is not None:
-            return {"scans": accounts.scan_history(owner_id)}
+            history = accounts.scan_history(owner_id)
+            if llm_only:
+                history = [dict(row, title=redact_report_label(row["title"])) for row in history]
+            return {"scans": history}
         with reports_lock:
             return {"scans": [
                 {"id": scan_id, "title": record.report["project"]["title"], "generated_at": record.report["generated_at"]}
@@ -192,10 +333,12 @@ def create_app(
     def get_report(scan_id: UUID, request: Request):
         record = get_record(scan_id, request)
         with reports_lock:
-            return deepcopy(record.report)
+            return protect_llm_report(deepcopy(record.report)) if llm_only else deepcopy(record.report)
 
     @app.post("/api/scan/{scan_id}/findings/{finding_id}/triage")
     def review_finding(scan_id: UUID, finding_id: str, request: Request):
+        if llm_only:
+            raise HTTPException(422, "This scan uses the report review flow.")
         _, finding = get_finding(scan_id, finding_id, request)
         if model is None:
             raise HTTPException(503, "Set the AI key and model to enable model reviews.")
@@ -327,6 +470,8 @@ configured_root = os.environ.get("VULNTRIAGE_SCAN_ROOT")
 app = create_app(
     Path(configured_root) if configured_root else Path(__file__).parent,
     local_paths=not configured_root,
+    llm_only=True,
+    llm_groq_demo=os.environ.get("VULNTRIAGE_GROQ_DEMO") == "1",
     model=ModelConfig.from_env(),
     accounts=AccountStore(Path(os.environ.get(
         "VULNTRIAGE_AUTH_DB", Path(__file__).parent / ".vulntriage" / "accounts.sqlite3",

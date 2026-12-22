@@ -5,6 +5,8 @@ import type { Finding, Severity } from '../types/report'
 
 interface FindingsPageProps {
   findings: Finding[]
+  manualCount?: number
+  onOpenManual: () => void
   onSelectFinding: (finding: Finding) => void
 }
 
@@ -17,7 +19,7 @@ const severityOrder: Record<Severity, number> = {
 
 const severityFilters: (Severity | 'all')[] = ['all', 'critical', 'high', 'medium', 'low']
 
-export function FindingsPage({ findings, onSelectFinding }: FindingsPageProps) {
+export function FindingsPage({ findings, manualCount, onOpenManual, onSelectFinding }: FindingsPageProps) {
   const [query, setQuery] = useState('')
   const [severityFilter, setSeverityFilter] = useState<Severity | 'all'>('all')
   const [sortKey, setSortKey] = useState<SortKey>('severity')
@@ -95,11 +97,14 @@ export function FindingsPage({ findings, onSelectFinding }: FindingsPageProps) {
           </div>
         </div>
 
+        {Boolean(manualCount) && <p role="status">
+          {manualCount} awaiting Manual review. <button className="text-button" type="button" onClick={onOpenManual}>Open overview</button>
+        </p>}
         {visibleFindings.length === 0 ? (
           <div className="empty-state">
             <span className="empty-icon">{findings.length === 0 ? <ShieldCheck size={23} /> : <Search size={22} />}</span>
-            <strong>{findings.length === 0 ? 'No findings in this report' : 'No findings match these filters'}</strong>
-            <span>{findings.length === 0 ? 'This report contains no findings.' : 'Try a different search term or severity filter.'}</span>
+            <strong>{findings.length === 0 ? (manualCount !== undefined ? 'No supported findings' : 'No findings in this report') : 'No findings match these filters'}</strong>
+            <span>{findings.length === 0 ? (manualCount !== undefined ? 'This count excludes candidates awaiting review.' : 'This report contains no findings.') : 'Try a different search term or severity filter.'}</span>
             {(query || severityFilter !== 'all') && (
               <button
                 type="button"

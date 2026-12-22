@@ -8,7 +8,7 @@ const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low']
 export function ReportResults({ report, onSelectFinding }: { report: SecurityReport; onSelectFinding: (finding: Finding) => void }) {
   const { summary, findings } = report
   const cards = [
-    { label: 'Total findings', value: summary.total_findings, icon: <ShieldCheck size={17} />, tone: 'neutral' as const },
+    { label: report.manual_review ? 'Supported findings' : 'Total findings', value: summary.total_findings, icon: <ShieldCheck size={17} />, tone: 'neutral' as const },
     { label: 'Critical', value: summary.critical, icon: <AlertOctagon size={17} />, tone: 'critical' as const },
     { label: 'High', value: summary.high, icon: <AlertTriangle size={17} />, tone: 'high' as const },
     { label: 'Medium', value: summary.medium, icon: <ArrowUpRight size={17} />, tone: 'medium' as const },
@@ -19,6 +19,7 @@ export function ReportResults({ report, onSelectFinding }: { report: SecurityRep
 
   return (
     <>
+      {report.privacy_protected && <p>Raw source and personal values are hidden. Use the file and line to review locally.</p>}
       <section className="stat-grid" aria-label="Finding summary">
         {cards.map((card) => <StatCard key={card.label} {...card} />)}
       </section>
@@ -51,7 +52,7 @@ export function ReportResults({ report, onSelectFinding }: { report: SecurityRep
           {findings.length === 0 ? (
             <div className="empty-state compact-empty">
               <ShieldCheck size={22} />
-              <strong>{summary.files_scanned === 0 ? 'No supported files scanned' : 'No findings under the current rules'}</strong>
+              <strong>{summary.files_scanned === 0 ? 'No supported files scanned' : report.manual_review ? 'No supported findings. Check Manual review below.' : 'No findings under the current rules'}</strong>
               {summary.files_scanned === 0 && <span>Choose a folder with readable supported source files.</span>}
             </div>
           ) : (
@@ -70,6 +71,28 @@ export function ReportResults({ report, onSelectFinding }: { report: SecurityRep
           )}
         </article>
       </section>
+      {report.manual_review && (
+        <article className="panel recent-panel" aria-label="Manual review">
+          <div className="panel-heading"><div><h2>Manual review ({report.manual_review.length})</h2></div></div>
+          <p>These candidates are not included in supported findings.</p>
+          <div className="recent-list">
+            {report.manual_review.map((item) => (
+              <details key={item.id}>
+                <summary>{item.title} <span className="mono">{item.file}:{item.line}</span></summary>
+                <p>{item.evidence_status === 'unsupported' ? 'Evidence did not support this finding' :
+                  item.evidence_status === 'uncertain' ? 'More context needed' :
+                    item.review_reason === 'rate_limited' ? 'Second check paused by provider rate limit' :
+                    item.review_reason === 'missing_verdict' ? 'Second check did not return a verdict' :
+                    item.review_reason === 'source_unavailable' ? 'Cited source changed or could not be read' :
+                    item.review_reason === 'verification_limit' ? 'Not checked: candidate limit reached' :
+                    'Second check unavailable or not run'}</p>
+                <p>{item.explanation}</p>
+                {item.code.length > 0 && <pre className="mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.code.join('\n')}</pre>}
+              </details>
+            ))}
+          </div>
+        </article>
+      )}
     </>
   )
 }

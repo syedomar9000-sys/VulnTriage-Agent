@@ -30,17 +30,20 @@ export function loadSampleReport(): SecurityReport {
   }
 }
 
+export type ReviewFocus = 'security' | 'quality'
+
 export interface ScanSettings {
   scan_root_name?: string
   local_paths?: boolean
+  review_focus?: boolean
 }
 
 export async function loadScanSettings(signal: AbortSignal): Promise<ScanSettings | undefined> {
   return apiRequest('/api/health', { signal, cache: 'no-store' })
 }
 
-export function scanRepository(repository: string): Promise<ScanResult> {
-  return post('/api/scan', { repository })
+export function scanRepository(repository: string, focus: ReviewFocus = 'security'): Promise<ScanResult> {
+  return post('/api/scan', { repository, focus, all_chunks: true })
 }
 
 export function reviewFinding(url: string): Promise<Finding> {
